@@ -68,7 +68,7 @@ class Config:
             Config 实例
         """
         if env_file is None:
-            env_file = os.path.join(os.getcwd(), ".env")
+            env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 
         if os.path.exists(env_file):
             load_dotenv(env_file)
@@ -117,6 +117,10 @@ class Config:
         # 检查检测置信度范围
         if not 0 < self.detect_conf <= 1:
             errors.append(f"检测置信度无效: {self.detect_conf}，应在 0-1 之间")
+
+        # 检查检测 IOU 范围
+        if not 0 < self.detect_iou <= 1:
+            errors.append(f"检测 IOU 无效: {self.detect_iou}，应在 0-1 之间")
 
         # 检查延迟范围
         if self.min_delay < 0:

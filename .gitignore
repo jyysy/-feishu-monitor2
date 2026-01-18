@@ -10,35 +10,47 @@ ENV/
 *.egg-info/
 dist/
 build/
+.pytest_cache/
+*.egg-info/
 
 # Environment
 .env
 .env.local
+.env.example
 
 # IDE
 .idea/
 .vscode/
 *.swp
 *.swo
+*~
 
 # Debug & Logs
-debug_detections/*
-screenshots/*
-logs/*
-!logs/.gitkeep
-!debug_detections/.gitkeep
-!screenshots/.gitkeep
+debug_detections/
+screenshots/
+logs/
+*.log
 
 # Model
 model/*.pt
-!model/.gitkeep
+model/yolo*.pt
 
 # OS
 .DS_Store
 Thumbs.db
 
 # Project specific
-*.log
+*.pyc
+temp/
+tmp/
+
+# Claude Code
+.claude/
+
+# Testing
+test/__pycache__/
+coverage/
+htmlcov/
 
 # Project docs
 ARCHITECTURE.md

@@ -4,5 +4,6 @@
 from .state import State
 from .result import FeishuResult, PageState
 from .orchestrator import FeishuOrchestrator
+from .filter import StabilityFilter, StableDetection, DetectionResult
 
-__all__ = ["State", "FeishuResult", "PageState", "FeishuOrchestrator"]
+__all__ = ["State", "FeishuResult", "PageState", "FeishuOrchestrator", "StabilityFilter", "StableDetection", "DetectionResult"]
