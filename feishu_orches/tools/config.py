@@ -19,6 +19,7 @@ class Config:
     detect_conf: float = 0.5
     detect_iou: float = 0.45
     device: str = "cpu"
+    yolo_allow_mock: bool = True  # 允许在模型缺失时使用模拟检测
 
     # ============ 稳定检测配置 ============
     stability_history: int = 3
@@ -89,6 +90,7 @@ class Config:
             detect_conf=get_env("FEISHU_DETECT_CONF", cls().detect_conf, float),
             detect_iou=get_env("FEISHU_DETECT_IOU", cls().detect_iou, float),
             device=get_env("FEISHU_DEVICE", cls().device),
+            yolo_allow_mock=get_env("FEISHU_YOLO_ALLOW_MOCK", cls().yolo_allow_mock, lambda x: x.lower() == "true"),
             stability_history=get_env("FEISHU_STABILITY_HISTORY", cls().stability_history, int),
             stability_min_votes=get_env("FEISHU_STABILITY_MIN", cls().stability_min_votes, int),
             realtime_enabled=get_env("FEISHU_REALTIME_ENABLED", cls().realtime_enabled, lambda x: x.lower() == "true"),
@@ -141,6 +143,7 @@ class Config:
             "detect_conf": self.detect_conf,
             "detect_iou": self.detect_iou,
             "device": self.device,
+            "yolo_allow_mock": self.yolo_allow_mock,
             "stability_history": self.stability_history,
             "stability_min_votes": self.stability_min_votes,
             "realtime_enabled": self.realtime_enabled,

@@ -79,7 +79,8 @@ class YOLODetector:
         model_path: str = "./model/feishu_buttons.pt",
         conf_threshold: float = 0.5,
         iou_threshold: float = 0.45,
-        device: str = "cpu"
+        device: str = "cpu",
+        allow_mock: bool = True
     ):
         """初始化检测器
 
@@ -88,22 +89,41 @@ class YOLODetector:
             conf_threshold: 置信度阈值
             iou_threshold: IOU 阈值
             device: 推理设备 (cpu/cuda:0)
+            allow_mock: 模型不可用时是否允许进入模拟模式
         """
-        self.model_path = model_path
+        self.model_path = Path(model_path)
         self.conf_threshold = conf_threshold
         self.iou_threshold = iou_threshold
         self.device = device
+        self.allow_mock = allow_mock
         self.model = None
+        self.model_error: Optional[str] = None
+        self.class_names = self.CLASS_NAMES
         self._load_model()
 
     def _load_model(self):
         """加载 YOLOv8 模型"""
+        if not self.model_path.exists():
+            self.model_error = f"YOLOv8 模型文件不存在: {self.model_path}"
+            logger.warning(self.model_error)
+            if not self.allow_mock:
+                raise FileNotFoundError(self.model_error)
+            logger.warning("将使用模拟检测模式")
+            return
+
         try:
             from ultralytics import YOLO
-            self.model = YOLO(self.model_path)
+            self.model = YOLO(str(self.model_path))
+            # 如果模型中包含类别名称，则使用模型自带名称
+            model_names = getattr(self.model, "names", None)
+            if isinstance(model_names, dict) and model_names:
+                self.class_names = {int(k): v for k, v in model_names.items()}
             logger.info(f"YOLOv8 模型已加载: {self.model_path}")
         except Exception as e:
+            self.model_error = str(e)
             logger.warning(f"YOLOv8 模型加载失败: {e}")
+            if not self.allow_mock:
+                raise
             logger.warning("将使用模拟检测模式")
             self.model = None
 
@@ -136,15 +156,27 @@ class YOLODetector:
         Returns:
             检测结果列表
         """
+        if not isinstance(image, np.ndarray):
+            logger.error("detect_image 期望 numpy.ndarray 作为输入")
+            return []
+
+        # 统一转为 BGR 三通道
+        if image.ndim == 2:
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        if image.shape[2] == 4:
+            image = cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
+
         if self.model is None:
-            # 模拟检测模式（用于开发测试）
+            if not self.allow_mock:
+                logger.error("YOLO 模型不可用且未启用模拟模式")
+                return []
             return self._mock_detect(image)
 
         # 转换为 RGB
         image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
         # YOLOv8 推理
-        results = self.model(
+        results = self.model.predict(
             image_rgb,
             conf=self.conf_threshold,
             iou=self.iou_threshold,
@@ -158,12 +190,12 @@ class YOLODetector:
             boxes = result.boxes
             for box in boxes:
                 # 获取边界框
-                x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
+                x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().tolist()
                 bbox = (int(x1), int(y1), int(x2), int(y2))
 
                 # 获取类别
                 class_id = int(box.cls[0].cpu().numpy())
-                class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
+                class_name = self.class_names.get(class_id, f"unknown_{class_id}")
 
                 # 获取置信度
                 confidence = float(box.conf[0].cpu().numpy())

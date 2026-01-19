@@ -1,182 +1,229 @@
 """
-Chrome DevTools MCP 封装
-提供浏览器操作接口
+Chrome Browser Automation using pyppeteer
+
+Provides browser automation interfaces for Feishu order monitoring.
 """
 import asyncio
-import importlib
 import logging
-import time
+import os
 from pathlib import Path
-from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
 
 class ChromeTools:
-    """Chrome DevTools MCP 封装"""
+    """Browser automation tools using pyppeteer"""
 
-    def __init__(self):
-        self.mcp_available = False
-        self._check_mcp()
+    def __init__(self, headless: bool = False):
+        """Initialize Chrome tools
 
-    def _check_mcp(self):
-        """检查 MCP 是否可用"""
-        try:
-            import mcp  # type: ignore
+        Args:
+            headless: Whether to run browser in headless mode
+        """
+        self.headless = headless
+        self.browser = None
+        self.page = None
+        self._initialized = False
 
-            self.mcp_available = True
-            logger.info("Chrome DevTools MCP 客户端已加载")
+    async def _ensure_browser(self):
+        """Ensure browser is initialized"""
+        if self._initialized:
             return
-        except ImportError:
-            logger.debug("mcp 包未安装，尝试直接探测 MCP 工具模块")
+
+        from pyppeteer import launch
+
+        # 尝试使用系统已安装的浏览器
+        executable_path = None
+        if os.name == 'nt':  # Windows
+            # 优先使用 Chrome
+            chrome_path = os.environ.get('CHROME_PATH', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe')
+            if os.path.exists(chrome_path):
+                executable_path = chrome_path
+            else:
+                # 尝试 Edge
+                edge_path = os.environ.get('EDGE_PATH', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe')
+                if os.path.exists(edge_path):
+                    executable_path = edge_path
+
+        launch_kwargs = {
+            'headless': self.headless,
+            'args': [
+                '--no-sandbox',
+                '--disable-setuid-sandbox',
+                '--disable-dev-shm-usage',
+                '--disable-gpu',
+            ]
+        }
+
+        if executable_path:
+            launch_kwargs['executablePath'] = executable_path
+
+        # 设置代理（如果有）
+        proxy = os.environ.get('HTTPS_PROXY') or os.environ.get('HTTP_PROXY')
+        if proxy:
+            launch_kwargs['args'].append(f'--proxy-server={proxy}')
 
         try:
-            importlib.import_module("mcp__chrome-devtools__navigate_page")
-            self.mcp_available = True
-            logger.info("Chrome DevTools MCP 工具可用")
-        except ImportError as e:
-            self.mcp_available = False
-            logger.warning("Chrome DevTools MCP 不可用: %s", e)
+            self.browser = await launch(**launch_kwargs)
+        except Exception as e:
+            # 如果指定浏览器失败，回退到默认方式
+            self.browser = await launch(
+                headless=self.headless,
+                args=[
+                    '--no-sandbox',
+                    '--disable-setuid-sandbox',
+                    '--disable-dev-shm-usage',
+                    '--disable-gpu',
+                ]
+            )
 
-    def _ensure_available(self):
-        if not self.mcp_available:
-            raise RuntimeError("Chrome DevTools MCP 不可用")
-
-    def _load_tool(self, module_name: str, func_name: str) -> Callable[..., Any]:
-        """加载 MCP 工具函数"""
-        self._ensure_available()
-        try:
-            module = importlib.import_module(module_name)
-            return getattr(module, func_name)
-        except (ImportError, AttributeError) as e:
-            self.mcp_available = False
-            raise RuntimeError(f"加载 MCP 工具失败: {module_name}.{func_name}") from e
+        self.page = await self.browser.newPage()
+        await self.page.setViewport({'width': 1280, 'height': 720})
+        self._initialized = True
 
     async def navigate_page(self, url: str) -> bool:
-        """导航到指定页面"""
-        tool = self._load_tool("mcp__chrome-devtools__navigate_page", "navigate_page")
+        """Navigate to specified URL
 
-        logger.info("正在导航到: %s", url)
-        result = await tool(url=url)
-        success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
+        Args:
+            url: Target URL
 
-        if not success:
-            logger.error("导航失败: %s", result)
-        return success
+        Returns:
+            True if navigation successful
+        """
+        await self._ensure_browser()
+
+        try:
+            await self.page.goto(url, waitUntil='networkidle0', timeout=30000)
+            return True
+        except Exception as e:
+            return False
 
     async def take_screenshot(self, save_path: str) -> str:
-        """截取屏幕截图"""
-        tool = self._load_tool("mcp__chrome-devtools__take_screenshot", "take_screenshot")
+        """Take screenshot of current page
 
-        save_path = str(Path(save_path))
+        Args:
+            save_path: Path to save screenshot
+
+        Returns:
+            Path to saved screenshot
+        """
+        await self._ensure_browser()
+
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
 
-        result = await tool(filePath=save_path)
-        success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
-
-        if not success:
-            raise RuntimeError(f"截图失败: {result}")
-
-        logger.debug("截取屏幕截图: %s", save_path)
+        await self.page.screenshot(path=save_path, fullPage=True)
         return save_path
 
     async def click_element(self, x: int, y: int, click_type: str = "left") -> bool:
-        """点击元素"""
-        evaluate_script = self._load_tool(
-            "mcp__chrome-devtools__evaluate_script",
-            "evaluate_script",
-        )
+        """Click element at specified coordinates
 
-        # 在页面上下文直接模拟点击，支持左/右/双击
-        script = f"""
-        () => {{
-            const el = document.elementFromPoint({x}, {y});
-            if (!el) return false;
-            const type = "{click_type}";
-            const button = type === "right" ? 2 : 0;
-            if (type === "double") {{
-                el.dispatchEvent(new MouseEvent("dblclick", {{bubbles: true, cancelable: true, button}}));
-            }} else {{
-                el.dispatchEvent(new MouseEvent("mousedown", {{bubbles: true, cancelable: true, button}}));
-                el.dispatchEvent(new MouseEvent("mouseup", {{bubbles: true, cancelable: true, button}}));
-            }}
-            el.click();
-            return true;
-        }}
+        Args:
+            x: X coordinate
+            y: Y coordinate
+            click_type: Type of click ('left', 'right', 'double')
+
+        Returns:
+            True if click successful
         """
+        await self._ensure_browser()
 
-        result = await evaluate_script(function=script)
-        success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
-        if not success and isinstance(result, dict):
-            success = bool(result.get("result", False))
+        try:
+            button_map = {'left': 'left', 'right': 'right', 'double': 'left'}
+            button = button_map.get(click_type, 'left')
 
-        if success:
-            logger.debug("点击坐标: (%s, %s)", x, y)
-        else:
-            logger.error("点击失败: %s", result)
-        return success
+            await self.page.mouse.click(x, y, {'button': button})
+
+            if click_type == 'double':
+                await self.page.mouse.click(x, y, {'button': 'left'})
+
+            return True
+        except Exception as e:
+            return False
 
     async def get_page_html(self) -> str:
-        """获取页面 HTML"""
-        evaluate_script = self._load_tool(
-            "mcp__chrome-devtools__evaluate_script",
-            "evaluate_script",
-        )
-        result = await evaluate_script(function="() => document.documentElement.outerHTML")
+        """Get page HTML content
 
-        if isinstance(result, dict):
-            if result.get("success"):
-                return str(result.get("result", ""))
+        Returns:
+            HTML content as string
+        """
+        await self._ensure_browser()
+
+        try:
+            return await self.page.content()
+        except Exception as e:
+            logger.error("Failed to get page HTML: %s", e)
             return ""
 
-        return str(result)
-
     async def scroll_page(self, delta_x: int = 0, delta_y: int = 500) -> bool:
-        """滚动页面"""
-        evaluate_script = self._load_tool(
-            "mcp__chrome-devtools__evaluate_script",
-            "evaluate_script",
-        )
-        script = f"() => {{ window.scrollBy({delta_x}, {delta_y}); return true; }}"
-        result = await evaluate_script(function=script)
+        """Scroll page by specified amounts
 
-        success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
-        if not success and isinstance(result, dict):
-            success = bool(result.get("result", False))
+        Args:
+            delta_x: Horizontal scroll amount
+            delta_y: Vertical scroll amount
 
-        if success:
-            logger.debug("滚动页面: (%s, %s)", delta_x, delta_y)
-        else:
-            logger.error("滚动失败: %s", result)
-        return success
+        Returns:
+            True if scroll successful
+        """
+        await self._ensure_browser()
+
+        try:
+            await self.page.evaluate(f'window.scrollBy({delta_x}, {delta_y})')
+            logger.debug("Scrolled page: (%s, %s)", delta_x, delta_y)
+            return True
+        except Exception as e:
+            logger.error("Scroll failed: %s", e)
+            return False
 
     async def wait_for_element(self, text: str, timeout: int = 5000) -> bool:
-        """等待页面元素出现"""
-        try:
-            wait_for = self._load_tool("mcp__chrome-devtools__wait_for", "wait_for")
-            result = await wait_for(text=text, timeout=timeout)
-            return bool(result.get("found", False)) if isinstance(result, dict) else bool(result)
-        except RuntimeError:
-            # 部分环境没有 wait_for 工具，回退为轮询页面文本
-            evaluate_script = self._load_tool(
-                "mcp__chrome-devtools__evaluate_script",
-                "evaluate_script",
-            )
-            deadline = time.time() + timeout / 1000
+        """Wait for element with specified text to appear
 
-            while time.time() < deadline:
-                res = await evaluate_script(
-                    function=f"() => document.body && document.body.innerText.includes({text!r})"
-                )
-                found = bool(res.get("result", False)) if isinstance(res, dict) else bool(res)
-                if found:
-                    logger.debug("找到元素文本: %s", text)
+        Args:
+            text: Text to wait for
+            timeout: Timeout in milliseconds
+
+        Returns:
+            True if element found within timeout
+        """
+        await self._ensure_browser()
+
+        deadline = asyncio.get_event_loop().time() + timeout / 1000
+
+        try:
+            while asyncio.get_event_loop().time() < deadline:
+                # Check if text appears in page
+                content = await self.page.content()
+                if text in content:
+                    logger.debug("Found text: %s", text)
                     return True
                 await asyncio.sleep(0.2)
 
-            logger.warning("等待元素超时: %s", text)
+            logger.warning("Timeout waiting for text: %s", text)
+            return False
+        except Exception as e:
+            logger.error("Wait for element failed: %s", e)
             return False
 
+    async def close(self):
+        """Close browser and cleanup resources"""
+        if self.browser:
+            try:
+                await self.browser.close()
+            except Exception:
+                pass
+            finally:
+                self.browser = None
+                self.page = None
+                self._initialized = False
+
+    async def __aenter__(self):
+        """Async context manager entry"""
+        await self._ensure_browser()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Async context manager exit"""
+        await self.close()
+
     def is_available(self) -> bool:
-        """检查工具是否可用"""
-        return self.mcp_available
+        """Check if tools are available"""
+        return self._initialized
